@@ -1,0 +1,8 @@
+addrmap my_design {
+    reg {
+        field {
+            sw = r;
+            hw = w;
+        } MY_FIELD[16];
+    } MY_REG[20];
+};
