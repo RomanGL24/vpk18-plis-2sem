@@ -5,10 +5,19 @@ module dsp_regs (
         input wire clk,
         input wire rst,
 
-        axi4lite_intf.slave s_axil,
+        input wire avalon_read,
+        input wire avalon_write,
+        output logic avalon_waitrequest,
+        input wire [3:0] avalon_address,
+        input wire [31:0] avalon_writedata,
+        input wire [3:0] avalon_byteenable,
+        output logic avalon_readdatavalid,
+        output logic avalon_writeresponsevalid,
+        output logic [31:0] avalon_readdata,
+        output logic [1:0] avalon_response,
 
-        input dsp_regs_pkg::dsp_regs__in_t hwif_in,
-        output dsp_regs_pkg::dsp_regs__out_t hwif_out
+        input dsp_regs_pkg::dsp_regs_map__in_t hwif_in,
+        output dsp_regs_pkg::dsp_regs_map__out_t hwif_out
     );
 
     //--------------------------------------------------------------------------
@@ -29,177 +38,29 @@ module dsp_regs (
     logic cpuif_wr_ack;
     logic cpuif_wr_err;
 
-    `ifndef SYNTHESIS
-        initial begin
-            assert_bad_addr_width: assert($bits(s_axil.ARADDR) >= dsp_regs_pkg::DSP_REGS_MIN_ADDR_WIDTH)
-                else $error("Interface address width of %0d is too small. Shall be at least %0d bits", $bits(s_axil.ARADDR), dsp_regs_pkg::DSP_REGS_MIN_ADDR_WIDTH);
-            assert_bad_data_width: assert($bits(s_axil.WDATA) == dsp_regs_pkg::DSP_REGS_DATA_WIDTH)
-                else $error("Interface data width of %0d is incorrect. Shall be %0d bits", $bits(s_axil.WDATA), dsp_regs_pkg::DSP_REGS_DATA_WIDTH);
-        end
-    `endif
-
-    // Max Outstanding Transactions: 2
-    logic [1:0] axil_n_in_flight;
-    logic axil_prev_was_rd;
-    logic axil_arvalid;
-    logic [5:0] axil_araddr;
-    logic axil_ar_accept;
-    logic axil_awvalid;
-    logic [5:0] axil_awaddr;
-    logic axil_wvalid;
-    logic [31:0] axil_wdata;
-    logic [3:0] axil_wstrb;
-    logic axil_aw_accept;
-    logic axil_resp_acked;
-
-    // Transaction request acceptance
-    always_ff @(posedge clk) begin
-        if(rst) begin
-            axil_prev_was_rd <= '0;
-            axil_arvalid <= '0;
-            axil_araddr <= '0;
-            axil_awvalid <= '0;
-            axil_awaddr <= '0;
-            axil_wvalid <= '0;
-            axil_wdata <= '0;
-            axil_wstrb <= '0;
-            axil_n_in_flight <= '0;
-        end else begin
-            // AR* acceptance register
-            if(axil_ar_accept) begin
-                axil_prev_was_rd <= '1;
-                axil_arvalid <= '0;
-            end
-            if(s_axil.ARVALID && s_axil.ARREADY) begin
-                axil_arvalid <= '1;
-                axil_araddr <= s_axil.ARADDR;
-            end
-
-            // AW* & W* acceptance registers
-            if(axil_aw_accept) begin
-                axil_prev_was_rd <= '0;
-                axil_awvalid <= '0;
-                axil_wvalid <= '0;
-            end
-            if(s_axil.AWVALID && s_axil.AWREADY) begin
-                axil_awvalid <= '1;
-                axil_awaddr <= s_axil.AWADDR;
-            end
-            if(s_axil.WVALID && s_axil.WREADY) begin
-                axil_wvalid <= '1;
-                axil_wdata <= s_axil.WDATA;
-                axil_wstrb <= s_axil.WSTRB;
-            end
-
-            // Keep track of in-flight transactions
-            if((axil_ar_accept || axil_aw_accept) && !axil_resp_acked) begin
-                axil_n_in_flight <= axil_n_in_flight + 1'b1;
-            end else if(!(axil_ar_accept || axil_aw_accept) && axil_resp_acked) begin
-                axil_n_in_flight <= axil_n_in_flight - 1'b1;
-            end
-        end
-    end
-
+    // Request
     always_comb begin
-        s_axil.ARREADY = (!axil_arvalid || axil_ar_accept);
-        s_axil.AWREADY = (!axil_awvalid || axil_aw_accept);
-        s_axil.WREADY = (!axil_wvalid || axil_aw_accept);
-    end
-
-    // Request dispatch
-    always_comb begin
-        cpuif_wr_data = axil_wdata;
+        cpuif_req = avalon_read | avalon_write;
+        cpuif_req_is_wr = avalon_write;
+        cpuif_addr = {avalon_address, 2'b0};
+        cpuif_wr_data = avalon_writedata;
         for(int i=0; i<4; i++) begin
-            cpuif_wr_biten[i*8 +: 8] = {8{axil_wstrb[i]}};
+            cpuif_wr_biten[i*8 +: 8] = {8{avalon_byteenable[i]}};
         end
-        cpuif_req = '0;
-        cpuif_req_is_wr = '0;
-        cpuif_addr = '0;
-        axil_ar_accept = '0;
-        axil_aw_accept = '0;
-
-        if(axil_n_in_flight < 2'd2) begin
-            // Can safely issue more transactions without overwhelming response buffer
-            if(axil_arvalid && !axil_prev_was_rd) begin
-                cpuif_req = '1;
-                cpuif_req_is_wr = '0;
-                cpuif_addr = {axil_araddr[5:2], 2'b0};
-                if(!cpuif_req_stall_rd) axil_ar_accept = '1;
-            end else if(axil_awvalid && axil_wvalid) begin
-                cpuif_req = '1;
-                cpuif_req_is_wr = '1;
-                cpuif_addr = {axil_awaddr[5:2], 2'b0};
-                if(!cpuif_req_stall_wr) axil_aw_accept = '1;
-            end else if(axil_arvalid) begin
-                cpuif_req = '1;
-                cpuif_req_is_wr = '0;
-                cpuif_addr = {axil_araddr[5:2], 2'b0};
-                if(!cpuif_req_stall_rd) axil_ar_accept = '1;
-            end
-        end
+        avalon_waitrequest = (cpuif_req_stall_rd & avalon_read) | (cpuif_req_stall_wr & avalon_write);
     end
 
-
-    // AXI4-Lite Response Logic
-    logic axil_resp_buffer_is_wr[2];
-    logic axil_resp_buffer_err[2];
-    logic [31:0] axil_resp_buffer_rdata[2];
-
-    logic [1:0] axil_resp_wptr;
-    logic [1:0] axil_resp_rptr;
-
-    always_ff @(posedge clk) begin
-        if(rst) begin
-            for(int i=0; i<2; i++) begin
-                axil_resp_buffer_is_wr[i] <= '0;
-                axil_resp_buffer_err[i] <= '0;
-                axil_resp_buffer_rdata[i] <= '0;
-            end
-            axil_resp_wptr <= '0;
-            axil_resp_rptr <= '0;
-        end else begin
-            // Store responses in buffer until AXI response channel accepts them
-            if(cpuif_rd_ack || cpuif_wr_ack) begin
-                if(cpuif_rd_ack) begin
-                    axil_resp_buffer_is_wr[axil_resp_wptr[0:0]] <= '0;
-                    axil_resp_buffer_err[axil_resp_wptr[0:0]] <= cpuif_rd_err;
-                    axil_resp_buffer_rdata[axil_resp_wptr[0:0]] <= cpuif_rd_data;
-
-                end else if(cpuif_wr_ack) begin
-                    axil_resp_buffer_is_wr[axil_resp_wptr[0:0]] <= '1;
-                    axil_resp_buffer_err[axil_resp_wptr[0:0]] <= cpuif_wr_err;
-                end
-                axil_resp_wptr <= axil_resp_wptr + 1'b1;
-            end
-
-            // Advance read pointer when acknowledged
-            if(axil_resp_acked) begin
-                axil_resp_rptr <= axil_resp_rptr + 1'b1;
-            end
-        end
-    end
-
+    // Response
     always_comb begin
-        axil_resp_acked = '0;
-        s_axil.BVALID = '0;
-        s_axil.RVALID = '0;
-        if(axil_resp_rptr != axil_resp_wptr) begin
-            if(axil_resp_buffer_is_wr[axil_resp_rptr[0:0]]) begin
-                s_axil.BVALID = '1;
-                if(s_axil.BREADY) axil_resp_acked = '1;
-            end else begin
-                s_axil.RVALID = '1;
-                if(s_axil.RREADY) axil_resp_acked = '1;
-            end
-        end
-
-        s_axil.RDATA = axil_resp_buffer_rdata[axil_resp_rptr[0:0]];
-        if(axil_resp_buffer_err[axil_resp_rptr[0:0]]) begin
-            s_axil.BRESP = 2'b10;
-            s_axil.RRESP = 2'b10;
+        avalon_readdatavalid = cpuif_rd_ack;
+        avalon_writeresponsevalid = cpuif_wr_ack;
+        avalon_readdata = cpuif_rd_data;
+        if(cpuif_rd_err || cpuif_wr_err) begin
+            // SLVERR
+            avalon_response = 2'b10;
         end else begin
-            s_axil.BRESP = 2'b00;
-            s_axil.RRESP = 2'b00;
+            // OK
+            avalon_response = 2'b00;
         end
     end
 
@@ -266,67 +127,83 @@ module dsp_regs (
     typedef struct {
         struct {
             struct {
-                logic next;
+                logic [31:0] next;
                 logic load_next;
-            } VALUE;
+            } reset;
         } Reset;
         struct {
             struct {
                 logic [15:0] next;
                 logic load_next;
-            } SAMPLE;
+            } x_in;
+            struct {
+                logic [15:0] next;
+                logic load_next;
+            } unused;
         } X_IN;
         struct {
             struct {
                 logic [11:0] next;
                 logic load_next;
-            } TAP;
+            } delay_tap;
+            struct {
+                logic [19:0] next;
+                logic load_next;
+            } unused;
         } DELAY_TAP;
         struct {
             struct {
                 logic [15:0] next;
                 logic load_next;
-            } REAL;
+            } twiddle_real;
             struct {
                 logic [15:0] next;
                 logic load_next;
-            } IMAG;
+            } twiddle_imag;
         } TWIDDLE;
         struct {
             struct {
                 logic [15:0] next;
                 logic load_next;
-            } RE;
+            } re_part;
             struct {
                 logic [15:0] next;
                 logic load_next;
-            } IM;
+            } im_part;
         } REG_DATA;
         struct {
             struct {
                 logic [31:0] next;
                 logic load_next;
-            } ADDR;
+            } reg_addr;
         } REG_ADDR;
         struct {
             struct {
                 logic next;
                 logic load_next;
-            } TRIGGER;
+            } rw_en;
+            struct {
+                logic [30:0] next;
+                logic load_next;
+            } unused;
         } REG_RW;
         struct {
             struct {
                 logic next;
                 logic load_next;
-            } SOFT_RST;
+            } reset;
             struct {
                 logic next;
                 logic load_next;
-            } START;
+            } start;
             struct {
                 logic next;
                 logic load_next;
-            } CLEAR;
+            } clear;
+            struct {
+                logic [28:0] next;
+                logic load_next;
+            } unused;
         } CONTROL;
     } field_combo_t;
     field_combo_t field_combo;
@@ -334,347 +211,381 @@ module dsp_regs (
     typedef struct {
         struct {
             struct {
-                logic value;
-            } VALUE;
+                logic [31:0] value;
+            } reset;
         } Reset;
         struct {
             struct {
                 logic [15:0] value;
-            } SAMPLE;
+            } x_in;
+            struct {
+                logic [15:0] value;
+            } unused;
         } X_IN;
         struct {
             struct {
                 logic [11:0] value;
-            } TAP;
+            } delay_tap;
+            struct {
+                logic [19:0] value;
+            } unused;
         } DELAY_TAP;
         struct {
             struct {
                 logic [15:0] value;
-            } REAL;
+            } twiddle_real;
             struct {
                 logic [15:0] value;
-            } IMAG;
+            } twiddle_imag;
         } TWIDDLE;
         struct {
             struct {
                 logic [15:0] value;
-            } RE;
+            } re_part;
             struct {
                 logic [15:0] value;
-            } IM;
+            } im_part;
         } REG_DATA;
         struct {
             struct {
                 logic [31:0] value;
-            } ADDR;
+            } reg_addr;
         } REG_ADDR;
         struct {
             struct {
                 logic value;
-            } TRIGGER;
+            } rw_en;
+            struct {
+                logic [30:0] value;
+            } unused;
         } REG_RW;
         struct {
             struct {
                 logic value;
-            } SOFT_RST;
+            } reset;
             struct {
                 logic value;
-            } START;
+            } start;
             struct {
                 logic value;
-            } CLEAR;
+            } clear;
+            struct {
+                logic [28:0] value;
+            } unused;
         } CONTROL;
     } field_storage_t;
     field_storage_t field_storage;
 
-    // Field: dsp_regs.Reset.VALUE
-    always_comb begin
-        automatic logic [0:0] next_c;
-        automatic logic load_next_c;
-        next_c = field_storage.Reset.VALUE.value;
-        load_next_c = '0;
-        if(decoded_reg_strb.Reset && decoded_req_is_wr) begin // SW write
-            next_c = (field_storage.Reset.VALUE.value & ~decoded_wr_biten[0:0]) | (decoded_wr_data[0:0] & decoded_wr_biten[0:0]);
-            load_next_c = '1;
-        end
-        field_combo.Reset.VALUE.next = next_c;
-        field_combo.Reset.VALUE.load_next = load_next_c;
-    end
-    always_ff @(posedge clk) begin
-        if(rst) begin
-            field_storage.Reset.VALUE.value <= 1'h0;
-        end else begin
-            if(field_combo.Reset.VALUE.load_next) begin
-                field_storage.Reset.VALUE.value <= field_combo.Reset.VALUE.next;
-            end
-        end
-    end
-    assign hwif_out.Reset.VALUE.value = field_storage.Reset.VALUE.value;
-    // Field: dsp_regs.X_IN.SAMPLE
-    always_comb begin
-        automatic logic [15:0] next_c;
-        automatic logic load_next_c;
-        next_c = field_storage.X_IN.SAMPLE.value;
-        load_next_c = '0;
-        if(decoded_reg_strb.X_IN && decoded_req_is_wr) begin // SW write
-            next_c = (field_storage.X_IN.SAMPLE.value & ~decoded_wr_biten[15:0]) | (decoded_wr_data[15:0] & decoded_wr_biten[15:0]);
-            load_next_c = '1;
-        end
-        field_combo.X_IN.SAMPLE.next = next_c;
-        field_combo.X_IN.SAMPLE.load_next = load_next_c;
-    end
-    always_ff @(posedge clk) begin
-        if(field_combo.X_IN.SAMPLE.load_next) begin
-            field_storage.X_IN.SAMPLE.value <= field_combo.X_IN.SAMPLE.next;
-        end
-    end
-    assign hwif_out.X_IN.SAMPLE.value = field_storage.X_IN.SAMPLE.value;
-    assign hwif_out.X_IN.SAMPLE.swmod = decoded_reg_strb.X_IN && decoded_req_is_wr && |(decoded_wr_biten[15:0]);
-    // Field: dsp_regs.DELAY_TAP.TAP
-    always_comb begin
-        automatic logic [11:0] next_c;
-        automatic logic load_next_c;
-        next_c = field_storage.DELAY_TAP.TAP.value;
-        load_next_c = '0;
-        if(decoded_reg_strb.DELAY_TAP && decoded_req_is_wr) begin // SW write
-            next_c = (field_storage.DELAY_TAP.TAP.value & ~decoded_wr_biten[11:0]) | (decoded_wr_data[11:0] & decoded_wr_biten[11:0]);
-            load_next_c = '1;
-        end
-        field_combo.DELAY_TAP.TAP.next = next_c;
-        field_combo.DELAY_TAP.TAP.load_next = load_next_c;
-    end
-    always_ff @(posedge clk) begin
-        if(rst) begin
-            field_storage.DELAY_TAP.TAP.value <= 12'h0;
-        end else begin
-            if(field_combo.DELAY_TAP.TAP.load_next) begin
-                field_storage.DELAY_TAP.TAP.value <= field_combo.DELAY_TAP.TAP.next;
-            end
-        end
-    end
-    assign hwif_out.DELAY_TAP.TAP.value = field_storage.DELAY_TAP.TAP.value;
-    assign hwif_out.DELAY_TAP.TAP.swmod = decoded_reg_strb.DELAY_TAP && decoded_req_is_wr && |(decoded_wr_biten[11:0]);
-    // Field: dsp_regs.TWIDDLE.REAL
-    always_comb begin
-        automatic logic [15:0] next_c;
-        automatic logic load_next_c;
-        next_c = field_storage.TWIDDLE.REAL.value;
-        load_next_c = '0;
-        if(decoded_reg_strb.TWIDDLE && decoded_req_is_wr) begin // SW write
-            next_c = (field_storage.TWIDDLE.REAL.value & ~decoded_wr_biten[15:0]) | (decoded_wr_data[15:0] & decoded_wr_biten[15:0]);
-            load_next_c = '1;
-        end
-        field_combo.TWIDDLE.REAL.next = next_c;
-        field_combo.TWIDDLE.REAL.load_next = load_next_c;
-    end
-    always_ff @(posedge clk) begin
-        if(rst) begin
-            field_storage.TWIDDLE.REAL.value <= 16'h0;
-        end else begin
-            if(field_combo.TWIDDLE.REAL.load_next) begin
-                field_storage.TWIDDLE.REAL.value <= field_combo.TWIDDLE.REAL.next;
-            end
-        end
-    end
-    assign hwif_out.TWIDDLE.REAL.value = field_storage.TWIDDLE.REAL.value;
-    assign hwif_out.TWIDDLE.REAL.swmod = decoded_reg_strb.TWIDDLE && decoded_req_is_wr && |(decoded_wr_biten[15:0]);
-    // Field: dsp_regs.TWIDDLE.IMAG
-    always_comb begin
-        automatic logic [15:0] next_c;
-        automatic logic load_next_c;
-        next_c = field_storage.TWIDDLE.IMAG.value;
-        load_next_c = '0;
-        if(decoded_reg_strb.TWIDDLE && decoded_req_is_wr) begin // SW write
-            next_c = (field_storage.TWIDDLE.IMAG.value & ~decoded_wr_biten[31:16]) | (decoded_wr_data[31:16] & decoded_wr_biten[31:16]);
-            load_next_c = '1;
-        end
-        field_combo.TWIDDLE.IMAG.next = next_c;
-        field_combo.TWIDDLE.IMAG.load_next = load_next_c;
-    end
-    always_ff @(posedge clk) begin
-        if(rst) begin
-            field_storage.TWIDDLE.IMAG.value <= 16'h0;
-        end else begin
-            if(field_combo.TWIDDLE.IMAG.load_next) begin
-                field_storage.TWIDDLE.IMAG.value <= field_combo.TWIDDLE.IMAG.next;
-            end
-        end
-    end
-    assign hwif_out.TWIDDLE.IMAG.value = field_storage.TWIDDLE.IMAG.value;
-    assign hwif_out.TWIDDLE.IMAG.swmod = decoded_reg_strb.TWIDDLE && decoded_req_is_wr && |(decoded_wr_biten[31:16]);
-    // Field: dsp_regs.REG_DATA.RE
-    always_comb begin
-        automatic logic [15:0] next_c;
-        automatic logic load_next_c;
-        next_c = field_storage.REG_DATA.RE.value;
-        load_next_c = '0;
-        if(decoded_reg_strb.REG_DATA && decoded_req_is_wr) begin // SW write
-            next_c = (field_storage.REG_DATA.RE.value & ~decoded_wr_biten[15:0]) | (decoded_wr_data[15:0] & decoded_wr_biten[15:0]);
-            load_next_c = '1;
-        end else begin // HW Write
-            next_c = hwif_in.REG_DATA.RE.next;
-            load_next_c = '1;
-        end
-        field_combo.REG_DATA.RE.next = next_c;
-        field_combo.REG_DATA.RE.load_next = load_next_c;
-    end
-    always_ff @(posedge clk) begin
-        if(rst) begin
-            field_storage.REG_DATA.RE.value <= 16'h0;
-        end else begin
-            if(field_combo.REG_DATA.RE.load_next) begin
-                field_storage.REG_DATA.RE.value <= field_combo.REG_DATA.RE.next;
-            end
-        end
-    end
-    assign hwif_out.REG_DATA.RE.value = field_storage.REG_DATA.RE.value;
-    // Field: dsp_regs.REG_DATA.IM
-    always_comb begin
-        automatic logic [15:0] next_c;
-        automatic logic load_next_c;
-        next_c = field_storage.REG_DATA.IM.value;
-        load_next_c = '0;
-        if(decoded_reg_strb.REG_DATA && decoded_req_is_wr) begin // SW write
-            next_c = (field_storage.REG_DATA.IM.value & ~decoded_wr_biten[31:16]) | (decoded_wr_data[31:16] & decoded_wr_biten[31:16]);
-            load_next_c = '1;
-        end else begin // HW Write
-            next_c = hwif_in.REG_DATA.IM.next;
-            load_next_c = '1;
-        end
-        field_combo.REG_DATA.IM.next = next_c;
-        field_combo.REG_DATA.IM.load_next = load_next_c;
-    end
-    always_ff @(posedge clk) begin
-        if(rst) begin
-            field_storage.REG_DATA.IM.value <= 16'h0;
-        end else begin
-            if(field_combo.REG_DATA.IM.load_next) begin
-                field_storage.REG_DATA.IM.value <= field_combo.REG_DATA.IM.next;
-            end
-        end
-    end
-    assign hwif_out.REG_DATA.IM.value = field_storage.REG_DATA.IM.value;
-    // Field: dsp_regs.REG_ADDR.ADDR
+    // Field: dsp_regs_map.Reset.reset
     always_comb begin
         automatic logic [31:0] next_c;
         automatic logic load_next_c;
-        next_c = field_storage.REG_ADDR.ADDR.value;
+        next_c = field_storage.Reset.reset.value;
+        load_next_c = '0;
+        if(decoded_reg_strb.Reset && decoded_req_is_wr) begin // SW write
+            next_c = (field_storage.Reset.reset.value & ~decoded_wr_biten[31:0]) | (decoded_wr_data[31:0] & decoded_wr_biten[31:0]);
+            load_next_c = '1;
+        end
+        field_combo.Reset.reset.next = next_c;
+        field_combo.Reset.reset.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(field_combo.Reset.reset.load_next) begin
+            field_storage.Reset.reset.value <= field_combo.Reset.reset.next;
+        end
+    end
+    assign hwif_out.Reset.reset.value = field_storage.Reset.reset.value;
+    // Field: dsp_regs_map.X_IN.x_in
+    always_comb begin
+        automatic logic [15:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.X_IN.x_in.value;
+        load_next_c = '0;
+        if(decoded_reg_strb.X_IN && decoded_req_is_wr) begin // SW write
+            next_c = (field_storage.X_IN.x_in.value & ~decoded_wr_biten[15:0]) | (decoded_wr_data[15:0] & decoded_wr_biten[15:0]);
+            load_next_c = '1;
+        end
+        field_combo.X_IN.x_in.next = next_c;
+        field_combo.X_IN.x_in.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(field_combo.X_IN.x_in.load_next) begin
+            field_storage.X_IN.x_in.value <= field_combo.X_IN.x_in.next;
+        end
+    end
+    assign hwif_out.X_IN.x_in.value = field_storage.X_IN.x_in.value;
+    // Field: dsp_regs_map.X_IN.unused
+    always_comb begin
+        automatic logic [15:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.X_IN.unused.value;
+        load_next_c = '0;
+        if(decoded_reg_strb.X_IN && decoded_req_is_wr) begin // SW write
+            next_c = (field_storage.X_IN.unused.value & ~decoded_wr_biten[31:16]) | (decoded_wr_data[31:16] & decoded_wr_biten[31:16]);
+            load_next_c = '1;
+        end
+        field_combo.X_IN.unused.next = next_c;
+        field_combo.X_IN.unused.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(field_combo.X_IN.unused.load_next) begin
+            field_storage.X_IN.unused.value <= field_combo.X_IN.unused.next;
+        end
+    end
+    assign hwif_out.X_IN.unused.value = field_storage.X_IN.unused.value;
+    // Field: dsp_regs_map.DELAY_TAP.delay_tap
+    always_comb begin
+        automatic logic [11:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.DELAY_TAP.delay_tap.value;
+        load_next_c = '0;
+        if(decoded_reg_strb.DELAY_TAP && decoded_req_is_wr) begin // SW write
+            next_c = (field_storage.DELAY_TAP.delay_tap.value & ~decoded_wr_biten[11:0]) | (decoded_wr_data[11:0] & decoded_wr_biten[11:0]);
+            load_next_c = '1;
+        end
+        field_combo.DELAY_TAP.delay_tap.next = next_c;
+        field_combo.DELAY_TAP.delay_tap.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(field_combo.DELAY_TAP.delay_tap.load_next) begin
+            field_storage.DELAY_TAP.delay_tap.value <= field_combo.DELAY_TAP.delay_tap.next;
+        end
+    end
+    assign hwif_out.DELAY_TAP.delay_tap.value = field_storage.DELAY_TAP.delay_tap.value;
+    // Field: dsp_regs_map.DELAY_TAP.unused
+    always_comb begin
+        automatic logic [19:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.DELAY_TAP.unused.value;
+        load_next_c = '0;
+        if(decoded_reg_strb.DELAY_TAP && decoded_req_is_wr) begin // SW write
+            next_c = (field_storage.DELAY_TAP.unused.value & ~decoded_wr_biten[31:12]) | (decoded_wr_data[31:12] & decoded_wr_biten[31:12]);
+            load_next_c = '1;
+        end
+        field_combo.DELAY_TAP.unused.next = next_c;
+        field_combo.DELAY_TAP.unused.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(field_combo.DELAY_TAP.unused.load_next) begin
+            field_storage.DELAY_TAP.unused.value <= field_combo.DELAY_TAP.unused.next;
+        end
+    end
+    assign hwif_out.DELAY_TAP.unused.value = field_storage.DELAY_TAP.unused.value;
+    // Field: dsp_regs_map.TWIDDLE.twiddle_real
+    always_comb begin
+        automatic logic [15:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.TWIDDLE.twiddle_real.value;
+        load_next_c = '0;
+        if(decoded_reg_strb.TWIDDLE && decoded_req_is_wr) begin // SW write
+            next_c = (field_storage.TWIDDLE.twiddle_real.value & ~decoded_wr_biten[15:0]) | (decoded_wr_data[15:0] & decoded_wr_biten[15:0]);
+            load_next_c = '1;
+        end
+        field_combo.TWIDDLE.twiddle_real.next = next_c;
+        field_combo.TWIDDLE.twiddle_real.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(field_combo.TWIDDLE.twiddle_real.load_next) begin
+            field_storage.TWIDDLE.twiddle_real.value <= field_combo.TWIDDLE.twiddle_real.next;
+        end
+    end
+    assign hwif_out.TWIDDLE.twiddle_real.value = field_storage.TWIDDLE.twiddle_real.value;
+    // Field: dsp_regs_map.TWIDDLE.twiddle_imag
+    always_comb begin
+        automatic logic [15:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.TWIDDLE.twiddle_imag.value;
+        load_next_c = '0;
+        if(decoded_reg_strb.TWIDDLE && decoded_req_is_wr) begin // SW write
+            next_c = (field_storage.TWIDDLE.twiddle_imag.value & ~decoded_wr_biten[31:16]) | (decoded_wr_data[31:16] & decoded_wr_biten[31:16]);
+            load_next_c = '1;
+        end
+        field_combo.TWIDDLE.twiddle_imag.next = next_c;
+        field_combo.TWIDDLE.twiddle_imag.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(field_combo.TWIDDLE.twiddle_imag.load_next) begin
+            field_storage.TWIDDLE.twiddle_imag.value <= field_combo.TWIDDLE.twiddle_imag.next;
+        end
+    end
+    assign hwif_out.TWIDDLE.twiddle_imag.value = field_storage.TWIDDLE.twiddle_imag.value;
+    // Field: dsp_regs_map.REG_DATA.re_part
+    always_comb begin
+        automatic logic [15:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.REG_DATA.re_part.value;
+        load_next_c = '0;
+        if(decoded_reg_strb.REG_DATA && decoded_req_is_wr) begin // SW write
+            next_c = (field_storage.REG_DATA.re_part.value & ~decoded_wr_biten[15:0]) | (decoded_wr_data[15:0] & decoded_wr_biten[15:0]);
+            load_next_c = '1;
+        end else begin // HW Write
+            next_c = hwif_in.REG_DATA.re_part.next;
+            load_next_c = '1;
+        end
+        field_combo.REG_DATA.re_part.next = next_c;
+        field_combo.REG_DATA.re_part.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(field_combo.REG_DATA.re_part.load_next) begin
+            field_storage.REG_DATA.re_part.value <= field_combo.REG_DATA.re_part.next;
+        end
+    end
+    assign hwif_out.REG_DATA.re_part.value = field_storage.REG_DATA.re_part.value;
+    // Field: dsp_regs_map.REG_DATA.im_part
+    always_comb begin
+        automatic logic [15:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.REG_DATA.im_part.value;
+        load_next_c = '0;
+        if(decoded_reg_strb.REG_DATA && decoded_req_is_wr) begin // SW write
+            next_c = (field_storage.REG_DATA.im_part.value & ~decoded_wr_biten[31:16]) | (decoded_wr_data[31:16] & decoded_wr_biten[31:16]);
+            load_next_c = '1;
+        end else begin // HW Write
+            next_c = hwif_in.REG_DATA.im_part.next;
+            load_next_c = '1;
+        end
+        field_combo.REG_DATA.im_part.next = next_c;
+        field_combo.REG_DATA.im_part.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(field_combo.REG_DATA.im_part.load_next) begin
+            field_storage.REG_DATA.im_part.value <= field_combo.REG_DATA.im_part.next;
+        end
+    end
+    assign hwif_out.REG_DATA.im_part.value = field_storage.REG_DATA.im_part.value;
+    // Field: dsp_regs_map.REG_ADDR.reg_addr
+    always_comb begin
+        automatic logic [31:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.REG_ADDR.reg_addr.value;
         load_next_c = '0;
         if(decoded_reg_strb.REG_ADDR && decoded_req_is_wr) begin // SW write
-            next_c = (field_storage.REG_ADDR.ADDR.value & ~decoded_wr_biten[31:0]) | (decoded_wr_data[31:0] & decoded_wr_biten[31:0]);
+            next_c = (field_storage.REG_ADDR.reg_addr.value & ~decoded_wr_biten[31:0]) | (decoded_wr_data[31:0] & decoded_wr_biten[31:0]);
             load_next_c = '1;
         end
-        field_combo.REG_ADDR.ADDR.next = next_c;
-        field_combo.REG_ADDR.ADDR.load_next = load_next_c;
+        field_combo.REG_ADDR.reg_addr.next = next_c;
+        field_combo.REG_ADDR.reg_addr.load_next = load_next_c;
     end
     always_ff @(posedge clk) begin
-        if(rst) begin
-            field_storage.REG_ADDR.ADDR.value <= 32'h0;
-        end else begin
-            if(field_combo.REG_ADDR.ADDR.load_next) begin
-                field_storage.REG_ADDR.ADDR.value <= field_combo.REG_ADDR.ADDR.next;
-            end
+        if(field_combo.REG_ADDR.reg_addr.load_next) begin
+            field_storage.REG_ADDR.reg_addr.value <= field_combo.REG_ADDR.reg_addr.next;
         end
     end
-    assign hwif_out.REG_ADDR.ADDR.value = field_storage.REG_ADDR.ADDR.value;
-    // Field: dsp_regs.REG_RW.TRIGGER
+    assign hwif_out.REG_ADDR.reg_addr.value = field_storage.REG_ADDR.reg_addr.value;
+    // Field: dsp_regs_map.REG_RW.rw_en
     always_comb begin
         automatic logic [0:0] next_c;
         automatic logic load_next_c;
-        next_c = field_storage.REG_RW.TRIGGER.value;
+        next_c = field_storage.REG_RW.rw_en.value;
         load_next_c = '0;
         if(decoded_reg_strb.REG_RW && decoded_req_is_wr) begin // SW write
-            next_c = (field_storage.REG_RW.TRIGGER.value & ~decoded_wr_biten[0:0]) | (decoded_wr_data[0:0] & decoded_wr_biten[0:0]);
-            load_next_c = '1;
-        end else begin // singlepulse clears back to 0
-            next_c = '0;
+            next_c = (field_storage.REG_RW.rw_en.value & ~decoded_wr_biten[0:0]) | (decoded_wr_data[0:0] & decoded_wr_biten[0:0]);
             load_next_c = '1;
         end
-        field_combo.REG_RW.TRIGGER.next = next_c;
-        field_combo.REG_RW.TRIGGER.load_next = load_next_c;
+        field_combo.REG_RW.rw_en.next = next_c;
+        field_combo.REG_RW.rw_en.load_next = load_next_c;
     end
     always_ff @(posedge clk) begin
-        if(rst) begin
-            field_storage.REG_RW.TRIGGER.value <= 1'h0;
-        end else begin
-            if(field_combo.REG_RW.TRIGGER.load_next) begin
-                field_storage.REG_RW.TRIGGER.value <= field_combo.REG_RW.TRIGGER.next;
-            end
+        if(field_combo.REG_RW.rw_en.load_next) begin
+            field_storage.REG_RW.rw_en.value <= field_combo.REG_RW.rw_en.next;
         end
     end
-    assign hwif_out.REG_RW.TRIGGER.value = field_storage.REG_RW.TRIGGER.value;
-    // Field: dsp_regs.CONTROL.SOFT_RST
+    assign hwif_out.REG_RW.rw_en.value = field_storage.REG_RW.rw_en.value;
+    // Field: dsp_regs_map.REG_RW.unused
+    always_comb begin
+        automatic logic [30:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.REG_RW.unused.value;
+        load_next_c = '0;
+        if(decoded_reg_strb.REG_RW && decoded_req_is_wr) begin // SW write
+            next_c = (field_storage.REG_RW.unused.value & ~decoded_wr_biten[31:1]) | (decoded_wr_data[31:1] & decoded_wr_biten[31:1]);
+            load_next_c = '1;
+        end
+        field_combo.REG_RW.unused.next = next_c;
+        field_combo.REG_RW.unused.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(field_combo.REG_RW.unused.load_next) begin
+            field_storage.REG_RW.unused.value <= field_combo.REG_RW.unused.next;
+        end
+    end
+    assign hwif_out.REG_RW.unused.value = field_storage.REG_RW.unused.value;
+    // Field: dsp_regs_map.CONTROL.reset
     always_comb begin
         automatic logic [0:0] next_c;
         automatic logic load_next_c;
-        next_c = field_storage.CONTROL.SOFT_RST.value;
+        next_c = field_storage.CONTROL.reset.value;
         load_next_c = '0;
         if(decoded_reg_strb.CONTROL && decoded_req_is_wr) begin // SW write
-            next_c = (field_storage.CONTROL.SOFT_RST.value & ~decoded_wr_biten[0:0]) | (decoded_wr_data[0:0] & decoded_wr_biten[0:0]);
+            next_c = (field_storage.CONTROL.reset.value & ~decoded_wr_biten[0:0]) | (decoded_wr_data[0:0] & decoded_wr_biten[0:0]);
             load_next_c = '1;
         end
-        field_combo.CONTROL.SOFT_RST.next = next_c;
-        field_combo.CONTROL.SOFT_RST.load_next = load_next_c;
+        field_combo.CONTROL.reset.next = next_c;
+        field_combo.CONTROL.reset.load_next = load_next_c;
     end
     always_ff @(posedge clk) begin
-        if(rst) begin
-            field_storage.CONTROL.SOFT_RST.value <= 1'h0;
-        end else begin
-            if(field_combo.CONTROL.SOFT_RST.load_next) begin
-                field_storage.CONTROL.SOFT_RST.value <= field_combo.CONTROL.SOFT_RST.next;
-            end
+        if(field_combo.CONTROL.reset.load_next) begin
+            field_storage.CONTROL.reset.value <= field_combo.CONTROL.reset.next;
         end
     end
-    assign hwif_out.CONTROL.SOFT_RST.value = field_storage.CONTROL.SOFT_RST.value;
-    assign hwif_out.CONTROL.SOFT_RST.swmod = decoded_reg_strb.CONTROL && decoded_req_is_wr && |(decoded_wr_biten[0:0]);
-    // Field: dsp_regs.CONTROL.START
+    assign hwif_out.CONTROL.reset.value = field_storage.CONTROL.reset.value;
+    // Field: dsp_regs_map.CONTROL.start
     always_comb begin
         automatic logic [0:0] next_c;
         automatic logic load_next_c;
-        next_c = field_storage.CONTROL.START.value;
+        next_c = field_storage.CONTROL.start.value;
         load_next_c = '0;
         if(decoded_reg_strb.CONTROL && decoded_req_is_wr) begin // SW write
-            next_c = (field_storage.CONTROL.START.value & ~decoded_wr_biten[1:1]) | (decoded_wr_data[1:1] & decoded_wr_biten[1:1]);
+            next_c = (field_storage.CONTROL.start.value & ~decoded_wr_biten[1:1]) | (decoded_wr_data[1:1] & decoded_wr_biten[1:1]);
             load_next_c = '1;
         end
-        field_combo.CONTROL.START.next = next_c;
-        field_combo.CONTROL.START.load_next = load_next_c;
+        field_combo.CONTROL.start.next = next_c;
+        field_combo.CONTROL.start.load_next = load_next_c;
     end
     always_ff @(posedge clk) begin
-        if(rst) begin
-            field_storage.CONTROL.START.value <= 1'h0;
-        end else begin
-            if(field_combo.CONTROL.START.load_next) begin
-                field_storage.CONTROL.START.value <= field_combo.CONTROL.START.next;
-            end
+        if(field_combo.CONTROL.start.load_next) begin
+            field_storage.CONTROL.start.value <= field_combo.CONTROL.start.next;
         end
     end
-    assign hwif_out.CONTROL.START.value = field_storage.CONTROL.START.value;
-    assign hwif_out.CONTROL.START.swmod = decoded_reg_strb.CONTROL && decoded_req_is_wr && |(decoded_wr_biten[1:1]);
-    // Field: dsp_regs.CONTROL.CLEAR
+    assign hwif_out.CONTROL.start.value = field_storage.CONTROL.start.value;
+    // Field: dsp_regs_map.CONTROL.clear
     always_comb begin
         automatic logic [0:0] next_c;
         automatic logic load_next_c;
-        next_c = field_storage.CONTROL.CLEAR.value;
+        next_c = field_storage.CONTROL.clear.value;
         load_next_c = '0;
         if(decoded_reg_strb.CONTROL && decoded_req_is_wr) begin // SW write
-            next_c = (field_storage.CONTROL.CLEAR.value & ~decoded_wr_biten[2:2]) | (decoded_wr_data[2:2] & decoded_wr_biten[2:2]);
+            next_c = (field_storage.CONTROL.clear.value & ~decoded_wr_biten[2:2]) | (decoded_wr_data[2:2] & decoded_wr_biten[2:2]);
             load_next_c = '1;
         end
-        field_combo.CONTROL.CLEAR.next = next_c;
-        field_combo.CONTROL.CLEAR.load_next = load_next_c;
+        field_combo.CONTROL.clear.next = next_c;
+        field_combo.CONTROL.clear.load_next = load_next_c;
     end
     always_ff @(posedge clk) begin
-        if(rst) begin
-            field_storage.CONTROL.CLEAR.value <= 1'h0;
-        end else begin
-            if(field_combo.CONTROL.CLEAR.load_next) begin
-                field_storage.CONTROL.CLEAR.value <= field_combo.CONTROL.CLEAR.next;
-            end
+        if(field_combo.CONTROL.clear.load_next) begin
+            field_storage.CONTROL.clear.value <= field_combo.CONTROL.clear.next;
         end
     end
-    assign hwif_out.CONTROL.CLEAR.value = field_storage.CONTROL.CLEAR.value;
-    assign hwif_out.CONTROL.CLEAR.swmod = decoded_reg_strb.CONTROL && decoded_req_is_wr && |(decoded_wr_biten[2:2]);
+    assign hwif_out.CONTROL.clear.value = field_storage.CONTROL.clear.value;
+    // Field: dsp_regs_map.CONTROL.unused
+    always_comb begin
+        automatic logic [28:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.CONTROL.unused.value;
+        load_next_c = '0;
+        if(decoded_reg_strb.CONTROL && decoded_req_is_wr) begin // SW write
+            next_c = (field_storage.CONTROL.unused.value & ~decoded_wr_biten[31:3]) | (decoded_wr_data[31:3] & decoded_wr_biten[31:3]);
+            load_next_c = '1;
+        end
+        field_combo.CONTROL.unused.next = next_c;
+        field_combo.CONTROL.unused.load_next = load_next_c;
+    end
+    always_ff @(posedge clk) begin
+        if(field_combo.CONTROL.unused.load_next) begin
+            field_storage.CONTROL.unused.value <= field_combo.CONTROL.unused.next;
+        end
+    end
+    assign hwif_out.CONTROL.unused.value = field_storage.CONTROL.unused.value;
 
     //--------------------------------------------------------------------------
     // Write response
@@ -697,23 +608,25 @@ module dsp_regs (
         automatic logic [31:0] readback_data_var;
         readback_data_var = '0;
         if(rd_mux_addr == 6'h0) begin
-            readback_data_var[31:0] = hwif_in.Version.VALUE.next;
+            readback_data_var[31:0] = hwif_in.Version.version.next;
         end
         if(rd_mux_addr == 6'hc) begin
-            readback_data_var[11:0] = field_storage.DELAY_TAP.TAP.value;
+            readback_data_var[11:0] = field_storage.DELAY_TAP.delay_tap.value;
+            readback_data_var[31:12] = field_storage.DELAY_TAP.unused.value;
         end
         if(rd_mux_addr == 6'h10) begin
-            readback_data_var[15:0] = field_storage.TWIDDLE.REAL.value;
-            readback_data_var[31:16] = field_storage.TWIDDLE.IMAG.value;
+            readback_data_var[15:0] = field_storage.TWIDDLE.twiddle_real.value;
+            readback_data_var[31:16] = field_storage.TWIDDLE.twiddle_imag.value;
         end
         if(rd_mux_addr == 6'h14) begin
-            readback_data_var[15:0] = field_storage.REG_DATA.RE.value;
-            readback_data_var[31:16] = field_storage.REG_DATA.IM.value;
+            readback_data_var[15:0] = field_storage.REG_DATA.re_part.value;
+            readback_data_var[31:16] = field_storage.REG_DATA.im_part.value;
         end
         if(rd_mux_addr == 6'h24) begin
-            readback_data_var[0] = hwif_in.STATUS.READY.next;
-            readback_data_var[1] = hwif_in.STATUS.BUSY.next;
-            readback_data_var[2] = hwif_in.STATUS.DONE.next;
+            readback_data_var[0] = hwif_in.STATUS.ready.next;
+            readback_data_var[1] = hwif_in.STATUS.busy.next;
+            readback_data_var[2] = hwif_in.STATUS.done.next;
+            readback_data_var[31:3] = hwif_in.STATUS.unused.next;
         end
         readback_data = readback_data_var;
         readback_done = decoded_req & ~decoded_req_is_wr;

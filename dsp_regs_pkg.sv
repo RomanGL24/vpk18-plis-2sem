@@ -9,148 +9,166 @@ package dsp_regs_pkg;
 
     typedef struct {
         logic [31:0] next;
-    } dsp_regs__Version__VALUE__in_t;
+    } dsp_regs_map__Version__version__in_t;
 
     typedef struct {
-        dsp_regs__Version__VALUE__in_t VALUE;
-    } dsp_regs__Version__in_t;
-
-    typedef struct {
-        logic [15:0] next;
-    } dsp_regs__REG_DATA__RE__in_t;
+        dsp_regs_map__Version__version__in_t version;
+    } dsp_regs_map__Version__in_t;
 
     typedef struct {
         logic [15:0] next;
-    } dsp_regs__REG_DATA__IM__in_t;
+    } dsp_regs_map__REG_DATA__re_part__in_t;
 
     typedef struct {
-        dsp_regs__REG_DATA__RE__in_t RE;
-        dsp_regs__REG_DATA__IM__in_t IM;
-    } dsp_regs__REG_DATA__in_t;
+        logic [15:0] next;
+    } dsp_regs_map__REG_DATA__im_part__in_t;
 
     typedef struct {
-        logic next;
-    } dsp_regs__STATUS__READY__in_t;
-
-    typedef struct {
-        logic next;
-    } dsp_regs__STATUS__BUSY__in_t;
+        dsp_regs_map__REG_DATA__re_part__in_t re_part;
+        dsp_regs_map__REG_DATA__im_part__in_t im_part;
+    } dsp_regs_map__REG_DATA__in_t;
 
     typedef struct {
         logic next;
-    } dsp_regs__STATUS__DONE__in_t;
+    } dsp_regs_map__STATUS__ready__in_t;
 
     typedef struct {
-        dsp_regs__STATUS__READY__in_t READY;
-        dsp_regs__STATUS__BUSY__in_t BUSY;
-        dsp_regs__STATUS__DONE__in_t DONE;
-    } dsp_regs__STATUS__in_t;
+        logic next;
+    } dsp_regs_map__STATUS__busy__in_t;
 
     typedef struct {
-        dsp_regs__Version__in_t Version;
-        dsp_regs__REG_DATA__in_t REG_DATA;
-        dsp_regs__STATUS__in_t STATUS;
-    } dsp_regs__in_t;
+        logic next;
+    } dsp_regs_map__STATUS__done__in_t;
 
     typedef struct {
-        logic value;
-    } dsp_regs__Reset__VALUE__out_t;
+        logic [28:0] next;
+    } dsp_regs_map__STATUS__unused__in_t;
 
     typedef struct {
-        dsp_regs__Reset__VALUE__out_t VALUE;
-    } dsp_regs__Reset__out_t;
+        dsp_regs_map__STATUS__ready__in_t ready;
+        dsp_regs_map__STATUS__busy__in_t busy;
+        dsp_regs_map__STATUS__done__in_t done;
+        dsp_regs_map__STATUS__unused__in_t unused;
+    } dsp_regs_map__STATUS__in_t;
 
     typedef struct {
-        logic [15:0] value;
-        logic swmod;
-    } dsp_regs__X_IN__SAMPLE__out_t;
-
-    typedef struct {
-        dsp_regs__X_IN__SAMPLE__out_t SAMPLE;
-    } dsp_regs__X_IN__out_t;
-
-    typedef struct {
-        logic [11:0] value;
-        logic swmod;
-    } dsp_regs__DELAY_TAP__TAP__out_t;
-
-    typedef struct {
-        dsp_regs__DELAY_TAP__TAP__out_t TAP;
-    } dsp_regs__DELAY_TAP__out_t;
-
-    typedef struct {
-        logic [15:0] value;
-        logic swmod;
-    } dsp_regs__TWIDDLE__REAL__out_t;
-
-    typedef struct {
-        logic [15:0] value;
-        logic swmod;
-    } dsp_regs__TWIDDLE__IMAG__out_t;
-
-    typedef struct {
-        dsp_regs__TWIDDLE__REAL__out_t REAL;
-        dsp_regs__TWIDDLE__IMAG__out_t IMAG;
-    } dsp_regs__TWIDDLE__out_t;
-
-    typedef struct {
-        logic [15:0] value;
-    } dsp_regs__REG_DATA__RE__out_t;
-
-    typedef struct {
-        logic [15:0] value;
-    } dsp_regs__REG_DATA__IM__out_t;
-
-    typedef struct {
-        dsp_regs__REG_DATA__RE__out_t RE;
-        dsp_regs__REG_DATA__IM__out_t IM;
-    } dsp_regs__REG_DATA__out_t;
+        dsp_regs_map__Version__in_t Version;
+        dsp_regs_map__REG_DATA__in_t REG_DATA;
+        dsp_regs_map__STATUS__in_t STATUS;
+    } dsp_regs_map__in_t;
 
     typedef struct {
         logic [31:0] value;
-    } dsp_regs__REG_ADDR__ADDR__out_t;
+    } dsp_regs_map__Reset__reset__out_t;
 
     typedef struct {
-        dsp_regs__REG_ADDR__ADDR__out_t ADDR;
-    } dsp_regs__REG_ADDR__out_t;
+        dsp_regs_map__Reset__reset__out_t reset;
+    } dsp_regs_map__Reset__out_t;
+
+    typedef struct {
+        logic [15:0] value;
+    } dsp_regs_map__X_IN__x_in__out_t;
+
+    typedef struct {
+        logic [15:0] value;
+    } dsp_regs_map__X_IN__unused__out_t;
+
+    typedef struct {
+        dsp_regs_map__X_IN__x_in__out_t x_in;
+        dsp_regs_map__X_IN__unused__out_t unused;
+    } dsp_regs_map__X_IN__out_t;
+
+    typedef struct {
+        logic [11:0] value;
+    } dsp_regs_map__DELAY_TAP__delay_tap__out_t;
+
+    typedef struct {
+        logic [19:0] value;
+    } dsp_regs_map__DELAY_TAP__unused__out_t;
+
+    typedef struct {
+        dsp_regs_map__DELAY_TAP__delay_tap__out_t delay_tap;
+        dsp_regs_map__DELAY_TAP__unused__out_t unused;
+    } dsp_regs_map__DELAY_TAP__out_t;
+
+    typedef struct {
+        logic [15:0] value;
+    } dsp_regs_map__TWIDDLE__twiddle_real__out_t;
+
+    typedef struct {
+        logic [15:0] value;
+    } dsp_regs_map__TWIDDLE__twiddle_imag__out_t;
+
+    typedef struct {
+        dsp_regs_map__TWIDDLE__twiddle_real__out_t twiddle_real;
+        dsp_regs_map__TWIDDLE__twiddle_imag__out_t twiddle_imag;
+    } dsp_regs_map__TWIDDLE__out_t;
+
+    typedef struct {
+        logic [15:0] value;
+    } dsp_regs_map__REG_DATA__re_part__out_t;
+
+    typedef struct {
+        logic [15:0] value;
+    } dsp_regs_map__REG_DATA__im_part__out_t;
+
+    typedef struct {
+        dsp_regs_map__REG_DATA__re_part__out_t re_part;
+        dsp_regs_map__REG_DATA__im_part__out_t im_part;
+    } dsp_regs_map__REG_DATA__out_t;
+
+    typedef struct {
+        logic [31:0] value;
+    } dsp_regs_map__REG_ADDR__reg_addr__out_t;
+
+    typedef struct {
+        dsp_regs_map__REG_ADDR__reg_addr__out_t reg_addr;
+    } dsp_regs_map__REG_ADDR__out_t;
 
     typedef struct {
         logic value;
-    } dsp_regs__REG_RW__TRIGGER__out_t;
+    } dsp_regs_map__REG_RW__rw_en__out_t;
 
     typedef struct {
-        dsp_regs__REG_RW__TRIGGER__out_t TRIGGER;
-    } dsp_regs__REG_RW__out_t;
+        logic [30:0] value;
+    } dsp_regs_map__REG_RW__unused__out_t;
 
     typedef struct {
-        logic value;
-        logic swmod;
-    } dsp_regs__CONTROL__SOFT_RST__out_t;
-
-    typedef struct {
-        logic value;
-        logic swmod;
-    } dsp_regs__CONTROL__START__out_t;
+        dsp_regs_map__REG_RW__rw_en__out_t rw_en;
+        dsp_regs_map__REG_RW__unused__out_t unused;
+    } dsp_regs_map__REG_RW__out_t;
 
     typedef struct {
         logic value;
-        logic swmod;
-    } dsp_regs__CONTROL__CLEAR__out_t;
+    } dsp_regs_map__CONTROL__reset__out_t;
 
     typedef struct {
-        dsp_regs__CONTROL__SOFT_RST__out_t SOFT_RST;
-        dsp_regs__CONTROL__START__out_t START;
-        dsp_regs__CONTROL__CLEAR__out_t CLEAR;
-    } dsp_regs__CONTROL__out_t;
+        logic value;
+    } dsp_regs_map__CONTROL__start__out_t;
 
     typedef struct {
-        dsp_regs__Reset__out_t Reset;
-        dsp_regs__X_IN__out_t X_IN;
-        dsp_regs__DELAY_TAP__out_t DELAY_TAP;
-        dsp_regs__TWIDDLE__out_t TWIDDLE;
-        dsp_regs__REG_DATA__out_t REG_DATA;
-        dsp_regs__REG_ADDR__out_t REG_ADDR;
-        dsp_regs__REG_RW__out_t REG_RW;
-        dsp_regs__CONTROL__out_t CONTROL;
-    } dsp_regs__out_t;
+        logic value;
+    } dsp_regs_map__CONTROL__clear__out_t;
+
+    typedef struct {
+        logic [28:0] value;
+    } dsp_regs_map__CONTROL__unused__out_t;
+
+    typedef struct {
+        dsp_regs_map__CONTROL__reset__out_t reset;
+        dsp_regs_map__CONTROL__start__out_t start;
+        dsp_regs_map__CONTROL__clear__out_t clear;
+        dsp_regs_map__CONTROL__unused__out_t unused;
+    } dsp_regs_map__CONTROL__out_t;
+
+    typedef struct {
+        dsp_regs_map__Reset__out_t Reset;
+        dsp_regs_map__X_IN__out_t X_IN;
+        dsp_regs_map__DELAY_TAP__out_t DELAY_TAP;
+        dsp_regs_map__TWIDDLE__out_t TWIDDLE;
+        dsp_regs_map__REG_DATA__out_t REG_DATA;
+        dsp_regs_map__REG_ADDR__out_t REG_ADDR;
+        dsp_regs_map__REG_RW__out_t REG_RW;
+        dsp_regs_map__CONTROL__out_t CONTROL;
+    } dsp_regs_map__out_t;
 endpackage

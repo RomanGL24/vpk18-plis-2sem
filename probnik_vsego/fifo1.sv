@@ -16,7 +16,7 @@ module fifo1 #(
 );
     logic [DATA_WIDTH-1:0] mem [0:DEPTH-1];
     logic [ADDR_WIDTH:0] wr_ptr, rd_ptr;
-    
+
     always_ff @(posedge i_clk) begin
         if (i_wr_en && !o_full)
             mem[wr_ptr[ADDR_WIDTH-1:0]] <= i_wr_data;
@@ -28,15 +28,21 @@ module fifo1 #(
 
     always_ff @(posedge i_clk) begin
         if (rst) begin
-            wr_ptr <= 0;
-            rd_ptr <= 0;
-        end else begin
-            if (i_wr_en && !o_full)  wr_ptr <= wr_ptr + 1;
-            if (i_rd_en && !o_empty) rd_ptr <= rd_ptr + 1;
+            wr_ptr <= '0;
+        end else if (i_wr_en && !o_full) begin
+            wr_ptr <= wr_ptr + 1'b1;
         end
     end
-    
+
+    always_ff @(posedge i_clk) begin
+        if (rst) begin
+            rd_ptr <= '0;
+        end else if (i_rd_en && !o_empty) begin
+            rd_ptr <= rd_ptr + 1'b1;
+        end
+    end
+
     assign o_empty = (wr_ptr == rd_ptr);
-    assign o_full  = (wr_ptr[ADDR_WIDTH-1:0] == rd_ptr[ADDR_WIDTH-1:0]) && 
+    assign o_full  = (wr_ptr[ADDR_WIDTH-1:0] == rd_ptr[ADDR_WIDTH-1:0]) &&
                      (wr_ptr[ADDR_WIDTH] != rd_ptr[ADDR_WIDTH]);
 endmodule

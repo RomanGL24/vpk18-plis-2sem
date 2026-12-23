@@ -1,34 +1,31 @@
-import subprocess
 import sys
-import os
+from systemrdl import RDLCompiler, RDLCompileError
+from peakrdl_regblock import RegblockExporter
+from peakrdl_regblock.cpuif.avalon import Avalon_Cpuif_flattened
+from peakrdl_regblock.udps import ALL_UDPS
 
-def main():
-    if not os.path.exists("dsp_regs.rdl"):
-        print("ОШИБКА: Файл dsp_regs.rdl не найден в текущей папке!")
-        sys.exit(1)
+input_files = [
+    "dsp_regs.rdl"
+]
 
-    print("Запуск генерации SystemVerilog через PeakRDL...")
-    
-    command = [
-        "peakrdl", "regblock", 
-        "dsp_regs.rdl", 
-        "-o", ".", 
-        "--cpuif", "axi4-lite"
-    ]
+rdlc = RDLCompiler()
 
-    result = subprocess.run(command, capture_output=True, text=True)
+for udp in ALL_UDPS:
+    rdlc.register_udp(udp)
 
-    if result.returncode == 0:
-        print("=========================================")
-        print("УСПЕХ! Генерация завершена.")
-        print("Созданы файлы: dsp_regs.sv и dsp_regs_pkg.sv")
-        print("=========================================")
-    else:
-        print("=========================================")
-        print("ОШИБКА ПРИ ГЕНЕРАЦИИ:")
-        print(result.stderr)
-        print("=========================================")
-        sys.exit(1)
+try:
+    for input_file in input_files:
+        rdlc.compile_file(input_file)
+    root = rdlc.elaborate()
+except RDLCompileError:
+    sys.exit(1)
 
-if __name__ == "__main__":
-    main()
+exporter = RegblockExporter()
+exporter.export(
+    root,
+    "generated",
+    cpuif_cls=Avalon_Cpuif_flattened,
+    module_name="dsp_regs",
+    package_name="dsp_regs_pkg"
+)
+print("Generator: OK. See 'generated' folder.")

@@ -33,7 +33,7 @@ module dsp_pipeline #(
     shift_reg2 #(
         .WIDTH(DATA_W), .MAX_DEPTH(MAX_DEPTH), .ADDR_W(ADDR_W)
     ) u_shift_reg (
-        .clk(clk), .valid(valid_in), .sample_in(x_in),
+        .clk(clk), .rst(rst), .valid(valid_in), .sample_in(x_in),
         .delay_tap(delay_tap), .sample_delayed_out(sample_delayed)
     );
 

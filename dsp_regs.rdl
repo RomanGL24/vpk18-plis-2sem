@@ -1,76 +1,79 @@
-addrmap dsp_regs {
-    name = "DSP Pipeline Register Space";
-    desc = "Register space according to the provided specification table";
+// dsp_regs.rdl — регистровое пространство СФ-блока «Фильтр Герцеля»
+// Адреса и поля соответствуют таблице регистрового пространства (ЛР1).
+// Сгенерировано для PeakRDL (RegblockExporter, Avalon CPUIF).
 
-    // 0x00: Version (SW: R, HW: W)
-    reg {
-        name = "Version";
-        desc = "Current IP block version";
-        field { sw = r; hw = w; reset = 32'h01000000; } VALUE[31:0];
-    } Version @ 0x00;
+addrmap dsp_regs_map {
+    name = "dsp_regs";
+    desc = "Регистровое пространство специализированного СФ-блока (фильтр Герцеля)";
 
-    // 0x04: Reset (SW: W, HW: R)
     reg {
-        name = "Reset";
-        desc = "Reset register";
-        field { sw = w; hw = r; reset = 0x0; } VALUE[0:0];
-    } Reset @ 0x04;
+        name    = "Version";
+        desc    = "Текущая версия ip-блока";
+        field { sw = r; hw = w; } version[31:0] = 0x0100_0000;
+    } Version @ 0x0;
 
-    // 0x08: X_IN (SW: W, HW: R)
     reg {
-        name = "X_IN";
-        desc = "Input sample x(n). Writing generates valid_in.";
-        field { sw = w; hw = r; swmod; } SAMPLE[15:0];
-    } X_IN @ 0x08;
+        name    = "Reset";
+        desc    = "Регистр сброса";
+        field { sw = w; hw = r; } reset[31:0];
+    } Reset @ 0x4;
 
-    // 0x0C: DELAY_TAP
     reg {
-        name = "DELAY_TAP";
-        field { sw = rw; hw = r; reset = 0x0; swmod; } TAP[11:0];
-    } DELAY_TAP @ 0x0C;
+        name    = "X_IN";
+        desc    = "Входной отсчет x(n) (16 бит). Запись генерирует valid_in для запуска конвейера.";
+        field { sw = w; hw = r; } x_in[15:0];
+        field { sw = w; hw = r; } unused[31:16];
+    } X_IN @ 0x8;
 
-    // 0x10: TWIDDLE
     reg {
-        name = "TWIDDLE";
-        field { sw = rw; hw = r; reset = 0x0; swmod; } REAL[15:0];
-        field { sw = rw; hw = r; reset = 0x0; swmod; } IMAG[31:16];
+        name    = "DELAY_TAP";
+        desc    = "Задержка delay_tap (12 бит). Управляет мультиплексором в shift_reg1 (0..4095).";
+        field { sw = rw; hw = r; } delay_tap[11:0];
+        field { sw = rw; hw = r; } unused[31:12];
+    } DELAY_TAP @ 0xC;
+
+    reg {
+        name    = "TWIDDLE";
+        desc    = "Поворотный коэффициент. [15:0]=twiddle_real, [31:16]=twiddle_imag.";
+        field { sw = rw; hw = r; } twiddle_real[15:0];
+        field { sw = rw; hw = r; } twiddle_imag[31:16];
     } TWIDDLE @ 0x10;
 
-    // 0x14: REG_DATA (SW: RW, HW: RW)
     reg {
-        name = "REG_DATA";
-        desc = "Data register for indirect access: [15:0]=Re, [31:16]=Im";
-        field { sw = rw; hw = rw; reset = 0x0; } RE[15:0];
-        field { sw = rw; hw = rw; reset = 0x0; } IM[31:16];
+        name    = "REG_DATA";
+        desc    = "Регистр данных (32 бита). [15:0] - действительная часть (Re), [31:16] - мнимая (Im).";
+        field { sw = rw; hw = rw; } re_part[15:0];
+        field { sw = rw; hw = rw; } im_part[31:16];
     } REG_DATA @ 0x14;
 
-    // 0x18: REG_ADDR (SW: W, HW: R)
     reg {
-        name = "REG_ADDR";
-        desc = "Address register for indirect access";
-        field { sw = w; hw = r; reset = 0x0; } ADDR[31:0];
+        name    = "REG_ADDR";
+        desc    = "Регистр адреса. Указывает внутренний регистр для операции записи/чтения.";
+        field { sw = w; hw = r; } reg_addr[31:0];
     } REG_ADDR @ 0x18;
 
-    // 0x1C: REG_RW 
     reg {
-        name = "REG_RW";
-        field { sw = w; hw = r; reset = 0x0; singlepulse; } TRIGGER[0:0];
+        name    = "REG_RW";
+        desc    = "Регистр разрешения записи. Бит 0 = 1: перенос REG_DATA по адресу REG_ADDR.";
+        field { sw = w; hw = r; } rw_en[0:0];
+        field { sw = w; hw = r; } unused[31:1];
     } REG_RW @ 0x1C;
 
-    // 0x20: CONTROL
     reg {
-        name = "CONTROL";
-        field { sw = w; hw = r; reset = 0x0; swmod; } SOFT_RST[0:0];
-        field { sw = w; hw = r; reset = 0x0; swmod; } START[1:1];
-        field { sw = w; hw = r; reset = 0x0; swmod; } CLEAR[2:2];
+        name    = "CONTROL";
+        desc    = "Регистр управления. Бит 0: RESET, Бит 1: START, Бит 2: CLEAR.";
+        field { sw = w; hw = r; } reset  [0:0];
+        field { sw = w; hw = r; } start  [1:1];
+        field { sw = w; hw = r; } clear  [2:2];
+        field { sw = w; hw = r; } unused [31:3];
     } CONTROL @ 0x20;
 
-    // 0x24: STATUS (SW: R, HW: W)
     reg {
-        name = "STATUS";
-        desc = "Status register: Bit0=READY, Bit1=BUSY, Bit2=DONE";
-        field { sw = r; hw = w; reset = 0x1; } READY[0:0];
-        field { sw = r; hw = w; reset = 0x0; } BUSY[1:1];
-        field { sw = r; hw = w; reset = 0x0; } DONE[2:2];
+        name    = "STATUS";
+        desc    = "Регистр статуса. Бит 0: READY, Бит 1: BUSY, Бит 2: DONE.";
+        field { sw = r; hw = w; } ready [0:0];
+        field { sw = r; hw = w; } busy  [1:1];
+        field { sw = r; hw = w; } done  [2:2];
+        field { sw = r; hw = w; } unused[31:3];
     } STATUS @ 0x24;
 };

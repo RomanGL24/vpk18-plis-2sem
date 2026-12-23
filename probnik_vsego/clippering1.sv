@@ -7,9 +7,11 @@ module clippering1 #(
     input  logic signed [IN_W-1:0]  accum_value_in,
     output logic signed [OUT_W-1:0] saturated_out
 );
-    localparam signed [IN_W-1:0] MAX_VAL = (1 << (OUT_W-1)) - 1;
-    localparam signed [IN_W-1:0] MIN_VAL = -(1 << (OUT_W-1));
-    
+    localparam int MAX_C = (1 << (OUT_W-1)) - 1;
+    localparam int MIN_C = -(1 << (OUT_W-1));
+    localparam signed [IN_W-1:0] MAX_VAL = MAX_C;
+    localparam signed [IN_W-1:0] MIN_VAL = MIN_C;
+
     always_comb begin
         if (accum_value_in > MAX_VAL) begin
             saturated_out = MAX_VAL[OUT_W-1:0];

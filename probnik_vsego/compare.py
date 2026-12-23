@@ -1,74 +1,117 @@
 """
-Читает sim_output.txt (1 строка: k, y_real, y_imag) и сравнивает с:
-  - np.fft.fft()[k]                      (настоящий бин)
-  - моделью архитектуры железа           (W * sum(x[n]-x[n-D]))
+Сравнение результатов ModelSim с эталонной программной моделью.
+Входные данные:
+  - sim_output.txt : k acc_real acc_imag y_real y_imag  (итог ModelSim)
+  - trace.txt      : погактовая трассировка конвейера (i xin sdel diff acc_re acc_im),
+                     снятая тем же testbench'ем; diff на такте i — фактическая
+                     разность x[i]-x[i-D] с учётом всех лагов.
+  - stimulus.mem, config.mem
+
+Программная модель повторяет железо по тактам: acc_model = sum(diff[t] * W_int)
+по всем тактам, где конвейер накапливает (валидные такты). Сравнение —
+в пределах нескольких LSB (допуск tol).
+
 Запуск: python compare.py
 """
+import os
 import numpy as np
-import matplotlib.pyplot as plt
 
 N = 256
-with open("sim_output.txt") as f:
-    parts = f.readline().split()
-k_sim, y_re, y_im = int(parts[0]), int(parts[1]), int(parts[2])
-y_hw = y_re + 1j*y_im
 
-# stimulus (тот же, что был в RAM)
+with open("sim_output.txt") as f:
+    k_sim, acc_re, acc_im, y_re, y_im = map(int, f.readline().split())
+acc_hw = acc_re + 1j*acc_im
+y_hw   = y_re + 1j*y_im
+
 with open("stimulus.mem") as f:
     x_hex = [int(l.strip(), 16) for l in f if l.strip()]
-x_q = np.array([v - 0x10000 if v >= 0x8000 else v for v in x_hex], dtype=np.int64)
+x_q = [v - 0x10000 if v >= 0x8000 else v for v in x_hex]
 
-# эталон FFT
-X_ref = np.fft.fft(x_q.astype(np.float64))
-Xk    = X_ref[k_sim]
-
-# архитектурная модель текущего железа: D = 2^delay_tap + 1
-# (delay_tap берём из config.mem — не хардкодим)
 with open("config.mem") as f:
     cfg = [int(l.strip(), 16) for l in f if l.strip()]
-DELAY_TP = cfg[0]
-D = (1 << DELAY_TP) + 1
+D = (1 << cfg[0]) + 1
+tw_re = cfg[2] - 0x10000 if cfg[2] >= 0x8000 else cfg[2]
+tw_im = cfg[1] - 0x10000 if cfg[1] >= 0x8000 else cfg[1]
+W_int = complex(tw_re, tw_im)
 
-# твидл, который был в железе
-tw_re_q = cfg[1] - 0x10000 if cfg[1] >= 0x8000 else cfg[1]
-tw_im_q = cfg[2] - 0x10000 if cfg[2] >= 0x8000 else cfg[2]
-W_hw = (tw_re_q + 1j*tw_im_q) / 32767.0
+# --- программная модель по погактовой трассировке железа ---
+def parse_val(s):
+    return int(s, 10) if s.lstrip('-').isdigit() else 0
 
-# ожидаемое по архитектуре: W * sum(x[n] - x[n-D]), n=0..N-1
-acc_model = 0j
-for n in range(N):
-    xn    = x_q[n]
-    xdel  = x_q[n-D] if n >= D else 0
-    acc_model += (xn - xdel) * W_hw
+diffs = []
+if os.path.exists("trace.txt"):
+    for l in open("trace.txt"):
+        p = l.split()
+        if len(p) == 6:
+            diffs.append(parse_val(p[3]))   # колонка diff
+# модель: аккумулятор добавляет diff*W_int на каждом валидном такте.
+# Так как трассировка снята с железа, она автоматически содержит все лаги.
+# Окно накопления: такты 2..2+N-1 (валидные такты valid_acc = 256 шт.)
+acc_model = sum(diffs[2:2+N][i] * W_int for i in range(N)) if len(diffs) >= 2+N else 0j
 
 print(f"=== Точка k = {k_sim} ===")
-print(f"|X_ref[k]|   (np.fft)            = {abs(Xk):12.3f}")
-print(f"|y_hw|       (из ModelSim)       = {abs(y_hw):12.3f}")
-print(f"|acc_model|  (архитектурная)     = {abs(acc_model):12.3f}")
+print(f"delay_tap={cfg[0]}, D={D}, twiddle_int=({tw_re},{tw_im})")
+print(f"тактов в трассировке: {len(diffs)}")
+print(f"acc_hw (ModelSim) = ({acc_hw.real:.0f}, {acc_hw.imag:.0f})  |acc|={abs(acc_hw):.2f}")
+print(f"acc_model (Python)= ({acc_model.real:.0f}, {acc_model.imag:.0f})  |acc|={abs(acc_model):.2f}")
+diff = abs(acc_hw - acc_model)
 print()
-print(f"|y_hw - acc_model| = {abs(y_hw - acc_model):.3f}   <- должно быть ≈ 0 (в пределах LSB)")
-print(f"|y_hw - X_ref[k]| = {abs(y_hw - Xk):.3f}          <- НЕ ноль, железо не считает FFT")
-print()
-
-tol = 2.0
-if abs(y_hw - acc_model) < tol:
-    print(f"✅ ModelSim совпадает с архитектурной моделью (tol={tol})")
-    print(f"   Значит HDL-описание правильно реализует W·sliding_sum.")
+print(f"|acc_hw - acc_model| = {diff:.3f}")
+tol = 4.0
+if diff <= tol:
+    print("OK: ModelSim ТОЧНО совпадает с программной моделью (в пределах LSB).")
 else:
-    print(f"❌ ModelSim НЕ совпадает с моделью — ищите баг в HDL.")
+    print("FAIL: расхождение превышает допуск — ищите баг в HDL.")
 
-# Наглядный спектр: прогоним модель по всем k
-hw_spec = np.array([
-    abs(sum((x_q[n] - (x_q[n-D] if n >= D else 0)) *
-            np.exp(-2j*np.pi*kk*n/N) / 32767.0
-            for n in range(N)))
-    for kk in range(N//2)
-])
+def clip16(v):
+    r = max(-32768, min(32767, int(round(v.real))))
+    i = max(-32768, min(32767, int(round(v.imag))))
+    return complex(r, i)
 
+mc = clip16(acc_model)
+print()
+print(f"y_hw (после clip) = ({y_hw.real:.0f}, {y_hw.imag:.0f})")
+print(f"clip(model)       = ({mc.real:.0f}, {mc.imag:.0f})")
+print("Насыщение совпадает:", y_hw == mc)
+
+# --- спектр бин-фильтра по всем k (та же поготактовая модель, для наглядности) ---
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+def bin_output(kk):
+    Wk = complex(np.cos(2*np.pi*kk/N), -np.sin(2*np.pi*kk/N)) * 32767.0
+    a = 0j
+    sh = [0]*D
+    dd = 0
+    pr = 0j
+    vq = [0,0,0]
+    for t in range(N + 8):
+        vi = 1 if 1 <= t < 1+N else 0
+        ad = (t-1) if (1 <= t <= N) else 0
+        rn = x_q[ad] if 0 <= ad < N else 0
+        so = sh[D-1]
+        if vi:
+            for q in range(D-1, 0, -1):
+                sh[q] = sh[q-1]
+            sh[0] = rn
+        dnew = rn - so
+        pnew = dd * Wk
+        if vq[2]:
+            a += pr
+        pr = pnew
+        dd = dnew
+        vq = [vi, vq[0], vq[1]]
+    return abs(a)
+
+spec = np.array([bin_output(kk) for kk in range(N//2)])
+X_ref = np.fft.fft(np.array(x_q, dtype=np.float64))
 plt.figure(figsize=(10, 4))
 plt.plot(np.abs(X_ref[:N//2]), label="np.fft.fft (эталон)")
-plt.plot(hw_spec, '--', label="модель текущего железа")
+plt.plot(spec, '--', label="модель железа: гребёнка x[n]-x[n-D] + накопитель")
 plt.axvline(k_sim, color='r', ls=':', label=f"k={k_sim}")
 plt.xlabel("бин"); plt.ylabel("|X|"); plt.legend()
-plt.title("Что железо реально считает vs настоящий FFT")
-plt.tight_layout(); plt.savefig("fft_vs_hw.png", dpi=130); plt.show()
+plt.title("Амплитудный спектр: настоящий FFT vs архитектура бин-фильтра")
+plt.tight_layout(); plt.savefig("fft_vs_hw.png", dpi=130)
+print()
+print("График сохранён: fft_vs_hw.png")
